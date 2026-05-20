@@ -424,7 +424,7 @@ def _is_dns_no_records_error(exc: socket.gaierror) -> bool:
 
 def _load_hayahora_canonical_status(config: Config) -> tuple[dict[str, Any], bool]:
     raw_status_text = fetch_text(
-        HAYAHORA_STATUS_JSON_URL,
+        config.status_url,
         timeout=config.request_timeout,
         retries=config.retries,
         verify_tls=config.feed_verify_tls,

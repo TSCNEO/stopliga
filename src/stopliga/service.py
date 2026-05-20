@@ -16,6 +16,7 @@ from .errors import (
     UnsupportedRouteShapeError,
 )
 from .feed import load_feed_snapshot
+from .http_server import start_http_server
 from .logging_utils import log_context, log_event
 from .models import Config, FeedSnapshot, StateSnapshot, SyncResult
 from .notifier import send_notifications, send_startup_notification
@@ -208,6 +209,7 @@ class StopLigaService:
             last_ntfy_message_id=self._notification_str(notification_state, previous, "last_ntfy_message_id"),
             last_telegram_message_id=self._notification_int(notification_state, previous, "last_telegram_message_id"),
             last_telegram_chat_id=self._notification_str(notification_state, previous, "last_telegram_chat_id"),
+            last_webhook_message_id=self._notification_str(notification_state, previous, "last_webhook_message_id"),
             bootstrap_source=result.bootstrap_source if result else self._optional_str(previous, "bootstrap_source"),
             bootstrap_network_id=result.bootstrap_network_id
             if result
@@ -349,6 +351,8 @@ class StopLigaService:
                             )
                         if notification_result.telegram_chat_id is not None:
                             notification_state_payload["last_telegram_chat_id"] = notification_result.telegram_chat_id
+                        if notification_result.webhook_message_id is not None:
+                            notification_state_payload["last_webhook_message_id"] = notification_result.webhook_message_id
                         self._write_state(
                             status="dry_run" if result.dry_run else "success",
                             result=result,
@@ -396,18 +400,23 @@ class StopLigaService:
 
     def run_loop(self, stop_event: Event) -> int:
         log_event(self.logger, logging.INFO, "loop_start", interval_seconds=self.config.interval_seconds)
+        http_server = start_http_server(self.config, self.state_store)
         try:
-            send_startup_notification(self.config)
-        except StopLigaError as exc:
-            log_event(self.logger, logging.WARNING, "notification_failed", error=exc)
-        while not stop_event.is_set():
             try:
-                self.run_once()
-            except FATAL_LOOP_ERRORS:
-                raise
+                send_startup_notification(self.config)
             except StopLigaError as exc:
-                log_event(self.logger, logging.ERROR, "loop_iteration_failed", error=exc)
-            if stop_event.wait(self.config.interval_seconds):
-                break
+                log_event(self.logger, logging.WARNING, "notification_failed", error=exc)
+            while not stop_event.is_set():
+                try:
+                    self.run_once()
+                except FATAL_LOOP_ERRORS:
+                    raise
+                except StopLigaError as exc:
+                    log_event(self.logger, logging.ERROR, "loop_iteration_failed", error=exc)
+                if stop_event.wait(self.config.interval_seconds):
+                    break
+        finally:
+            if http_server is not None:
+                http_server.shutdown()
         log_event(self.logger, logging.INFO, "loop_stop")
         return 0

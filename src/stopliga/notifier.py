@@ -46,6 +46,7 @@ class NotificationState:
     ntfy_message_id: str | None = None
     telegram_message_id: int | None = None
     telegram_chat_id: str | None = None
+    webhook_message_id: str | None = None
 
     @property
     def has_values(self) -> bool:
@@ -54,6 +55,7 @@ class NotificationState:
             or self.ntfy_message_id is not None
             or self.telegram_message_id is not None
             or self.telegram_chat_id is not None
+            or self.webhook_message_id is not None
         )
 
 
@@ -155,6 +157,15 @@ def _telegram_request_config(config: Config) -> ProviderRequestConfig:
     )
 
 
+def _webhook_request_config(config: Config) -> ProviderRequestConfig:
+    return ProviderRequestConfig(
+        timeout=config.notification_timeout,
+        retries=config.notification_retries,
+        verify_tls=config.notification_verify_tls,
+        ca_file=config.notification_ca_file,
+    )
+
+
 def _blocked_label(is_blocked: bool) -> str:
     return "ACTIVE" if is_blocked else "INACTIVE"
 
@@ -167,6 +178,8 @@ def _configured_notification_providers(config: Config) -> list[str]:
         providers.append("ntfy")
     if config.telegram_bot_token and config.resolved_telegram_chat_id():
         providers.append("Telegram")
+    if config.webhook_url:
+        providers.append("Webhook")
     return providers
 
 
@@ -273,6 +286,18 @@ def _extract_telegram_message_id(response: dict[str, Any] | None) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _extract_webhook_message_id(response: dict[str, Any] | None) -> str | None:
+    if response is None:
+        return None
+    for key in ("id", "message_id", "messageId"):
+        value = response.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        if isinstance(value, int) and not isinstance(value, bool):
+            return str(value)
+    return None
+
+
 def _send_notification_message(config: Config, *, title: str, message: str) -> NotificationState:
     if not config.has_notifications():
         return NotificationState()
@@ -283,6 +308,7 @@ def _send_notification_message(config: Config, *, title: str, message: str) -> N
     ntfy_message_id: str | None = None
     telegram_message_id: int | None = None
     telegram_chat_id: str | None = None
+    webhook_message_id: str | None = None
 
     if config.gotify_url and config.gotify_token:
         try:
@@ -359,6 +385,31 @@ def _send_notification_message(config: Config, *, title: str, message: str) -> N
             failures["telegram"] = str(exc)
             log_event(logger, logging.ERROR, "notification_provider_failed", provider="telegram", error=exc)
 
+    if config.webhook_url:
+        try:
+            request_config = _webhook_request_config(config)
+            template = config.webhook_template
+            payload_text = template.replace("{title}", title).replace("{message}", message)
+            try:
+                payload = json.loads(payload_text)
+            except json.JSONDecodeError:
+                payload = {"content": f"**{title}**\n{message}"}
+            if not isinstance(payload, dict):
+                payload = {"content": f"**{title}**\n{message}"}
+            response = _post_json(
+                config.webhook_url,
+                payload,
+                timeout=request_config.timeout,
+                retries=request_config.retries,
+                verify_tls=request_config.verify_tls,
+                ca_file=request_config.ca_file,
+            )
+            webhook_message_id = _extract_webhook_message_id(response)
+            log_event(logger, logging.INFO, "notification_sent", provider="webhook")
+        except StopLigaError as exc:
+            failures["webhook"] = str(exc)
+            log_event(logger, logging.ERROR, "notification_provider_failed", provider="webhook", error=exc)
+
     if failures:
         raise NotificationDeliveryError(failures)
     return NotificationState(
@@ -366,6 +417,7 @@ def _send_notification_message(config: Config, *, title: str, message: str) -> N
         ntfy_message_id=ntfy_message_id,
         telegram_message_id=telegram_message_id,
         telegram_chat_id=telegram_chat_id,
+        webhook_message_id=webhook_message_id,
     )
 
 

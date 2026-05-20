@@ -309,6 +309,10 @@ def load_config_file(path: Path | None) -> dict[str, Any]:
         "ntfy_allow_plain_http": notifications.get("ntfy_allow_plain_http"),
         "telegram_verify_tls": notifications.get("telegram_verify_tls"),
         "telegram_ca_file": notifications.get("telegram_ca_file"),
+        "webhook_url": notifications.get("webhook_url"),
+        "webhook_template": notifications.get("webhook_template"),
+        "http_listen": app.get("http_listen"),
+        "http_basic_auth": app.get("http_basic_auth"),
     }
 
 
@@ -395,6 +399,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--telegram-topic-id", type=int, default=None, help="Telegram forum topic id")
     parser.add_argument("--notification-timeout", type=float, default=None, help="Notification HTTP timeout in seconds")
     parser.add_argument("--notification-retries", type=int, default=None, help="Notification retry count")
+    parser.add_argument("--webhook-url", default=None, help="Generic webhook URL for notifications")
+    parser.add_argument("--http-listen", default=None, help="HTTP listen address host:port (e.g. 0.0.0.0:9090)")
+    parser.add_argument("--http-basic-auth", default=None, help="HTTP basic auth user:pass")
 
     run_group = parser.add_mutually_exclusive_group()
     run_group.add_argument("--once", action="store_true", default=None, help="Run a single sync and exit")
@@ -751,7 +758,11 @@ def load_config(args: argparse.Namespace, environ: Mapping[str, str] | None = No
         ),
         status_url=str(
             _first(
-                args.status_url, _env_value(env, "STOPLIGA_STATUS_URL"), file_cfg.get("status_url"), DEFAULTS.status_url
+                args.status_url,
+                _env_value(env, "STOPLIGA_FEED_STATUS_URL"),
+                _env_value(env, "STOPLIGA_STATUS_URL"),
+                file_cfg.get("status_url"),
+                DEFAULTS.status_url,
             )
         ),
         ip_list_url=str(
@@ -1100,6 +1111,31 @@ def load_config(args: argparse.Namespace, environ: Mapping[str, str] | None = No
         telegram_ca_file=_parse_path(value, field_name="telegram_ca_file")
         if (value := _first(_env_value(env, "STOPLIGA_TELEGRAM_CA_FILE"), file_cfg.get("telegram_ca_file")))
         else None,
+        webhook_url=_first(
+            args.webhook_url,
+            _env_value(env, "STOPLIGA_WEBHOOK_URL"),
+            file_cfg.get("webhook_url"),
+            DEFAULTS.webhook_url,
+        ),
+        webhook_template=str(
+            _first(
+                _env_value(env, "STOPLIGA_WEBHOOK_TEMPLATE"),
+                file_cfg.get("webhook_template"),
+                DEFAULTS.webhook_template,
+            )
+        ),
+        http_listen=_first(
+            args.http_listen,
+            _env_value(env, "STOPLIGA_HTTP_LISTEN"),
+            file_cfg.get("http_listen"),
+            DEFAULTS.http_listen,
+        ),
+        http_basic_auth=_first(
+            args.http_basic_auth,
+            _env_value(env, "STOPLIGA_HTTP_BASIC_AUTH"),
+            file_cfg.get("http_basic_auth"),
+            DEFAULTS.http_basic_auth,
+        ),
     )
 
     validate_config(config, validate_connection=validate and not args.healthcheck)
@@ -1187,6 +1223,8 @@ def validate_config(config: Config, *, validate_connection: bool) -> None:
         _validate_ntfy_url(config.ntfy_url, allow_plain_http=config.ntfy_allow_plain_http)
     if config.ntfy_topic:
         _validate_ntfy_topic(config.ntfy_topic)
+    if config.webhook_url:
+        _validate_notification_url(config.webhook_url, field_name="webhook_url")
     if config.telegram_bot_token:
         if config.telegram_verify_tls is False:
             raise ConfigError("telegram_verify_tls=false is not supported; Telegram notifications must verify TLS")

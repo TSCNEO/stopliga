@@ -197,6 +197,17 @@ StopLiga can also notify through:
 - Gotify
 - ntfy
 - Telegram
+- Webhook (generic JSON POST, Discord/Slack-compatible)
+
+StopLiga can also notify through webhooks. Set `STOPLIGA_WEBHOOK_URL` to send a JSON payload to any URL:
+
+```dotenv
+STOPLIGA_WEBHOOK_URL=https://discord.com/api/webhooks/...
+# Optional: custom JSON template (defaults to Discord-compatible format)
+# STOPLIGA_WEBHOOK_TEMPLATE={"text":"{title}\n{message}"}
+```
+
+The default template uses `{title}` and `{message}` placeholders.
 
 When notifications are configured and StopLiga runs in `loop` mode, it sends a startup test message once when the service begins so you can verify delivery without waiting for the next route change.
 
@@ -233,6 +244,38 @@ The lookback window defaults to 24 hours. Most users should leave it as-is, but 
 
 ```dotenv
 STOPLIGA_HAYAHORA_LOOKBACK_HOURS=24
+```
+
+## HTTP Health and Metrics
+
+StopLiga can optionally expose a lightweight HTTP server with health-check and Prometheus metrics endpoints:
+
+```dotenv
+STOPLIGA_HTTP_LISTEN=0.0.0.0:9090
+# Optional basic auth
+# STOPLIGA_HTTP_BASIC_AUTH=user:pass
+```
+
+Endpoints:
+
+- `GET /healthz` → `200` if last sync is recent, `503` if stale
+- `GET /metrics` → Prometheus text format (`stopliga_sync_total`, `stopliga_blocked`, `stopliga_destinations_count`, …)
+- `GET /` → JSON status summary
+
+For Docker health checks:
+
+```yaml
+healthcheck:
+  test: ["CMD", "python3", "-m", "stopliga", "--healthcheck"]
+  interval: 30s
+```
+
+Or use the HTTP endpoint:
+
+```yaml
+healthcheck:
+  test: ["CMD", "curl", "-sf", "http://localhost:9090/healthz"]
+  interval: 30s
 ```
 
 ## Compatibility
